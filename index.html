@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Brangko Hacker - Retro Shooter</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=VT323&display=swap');
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #050505;
+            color: #00ff00;
+            font-family: 'VT323', monospace;
+            touch-action: none; /* Mencegah zoom/scroll pada mobile */
+        }
+
+        #gameContainer {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        canvas {
+            background: #000;
+            box-shadow: 0 0 20px rgba(0, 255, 0, 0.2);
+            border: 2px solid #333;
+        }
+
+        /* UI Overlays */
+        #uiLayer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+
+        .hud-text {
+            font-size: 24px;
+            text-shadow: 0 0 5px #00ff00;
+        }
+
+        #startScreen, #gameOverScreen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+            pointer-events: auto;
+            text-align: center;
+        }
+
+        h1 {
+            font-size: 60px;
+            margin: 0 0 10px 0;
+            color: #00ff00;
+            text-shadow: 2px 2px 0px #003300, 0 0 15px #00ff00;
+            letter-spacing: 5px;
+            line-height: 1;
+        }
+
+        h2 {
+            font-size: 30px;
+            color: #fff;
+            margin-bottom: 30px;
+        }
+
+        .btn {
+            background: transparent;
+            color: #00ff00;
+            border: 2px solid #00ff00;
+            padding: 15px 40px;
+            font-family: 'VT323', monospace;
+            font-size: 28px;
+            cursor: pointer;
+            transition: all 0.2s;
+            text-transform: uppercase;
+            box-shadow: 0 0 10px rgba(0, 255, 0, 0.5);
+        }
+
+        .btn:hover {
+            background: #00ff00;
+            color: #000;
+            box-shadow: 0 0 20px rgba(0, 255, 0, 1);
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        /* Scanline effect */
+        .scanlines {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(
+                to bottom,
+                rgba(255,255,255,0),
+                rgba(255,255,255,0) 50%,
+                rgba(0,0,0,0.2) 50%,
+                rgba(0,0,0,0.2)
+            );
+            background-size: 100% 4px;
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        /* Responsive Text */
+        @media (max-width: 600px) {
+            h1 { font-size: 40px; }
+            .btn { padding: 10px 30px; font-size: 24px; }
+        }
+    </style>
+</head>
+<body>
+
+<div id="gameContainer">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div class="scanlines"></div>
+
+    <!-- HUD -->
+    <div id="uiLayer">
+        <div class="hud-text">SKOR: <span id="scoreDisplay">0</span></div>
+        <div class="hud-text">DARAH: <span id="healthDisplay">100%</span></div>
+    </div>
+
+    <!-- Start Screen -->
+    <div id="startScreen">
+        <h1>BRANGKO<br>HACKER</h1>
+        <p style="color: #aaa; margin-bottom: 20px;">DEFEND THE SYSTEM</p>
+        <button class="btn" onclick="startGame()">MULAI MISI</button>
+        <p style="margin-top: 20px; font-size: 18px; color: #888;">
+            PC: Panah / Mouse<br>
+            HP: Sentuh & Geser
+        </p>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div id="gameOverScreen" class="hidden">
+        <h1 style="color: #ff0000; text-shadow: 0 0 15px red;">SYSTEM FAILURE</h1>
+        <h2>SKOR AKHIR: <span id="finalScore">0</span></h2>
+        <button class="btn" style="border-color: red; color: red;" onclick="resetGame()">REBOOT SYSTEM</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // Game State
+    let gameRunning = false;
+    let score = 0;
+    let frames = 0;
+    let width, height;
+
+    // Assets & Inputs
+    const input = { left: false, right: false, shoot: false, x: null };
+    
+    // Entities
+    let player;
+    let bullets = [];
+    let enemies = [];
+    let particles = [];
+    let stars = []; // Background effect
+
+    // --- Setup & Resize ---
+    function resize() {
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = width;
+        canvas.height = height;
+        
+        // Reset stars on resize
+        stars = [];
+        for(let i=0; i<100; i++) {
+            stars.push({
+                x: Math.random() * width,
+                y: Math.random() * height,
+                speed: Math.random() * 2 + 0.5,
+                char: Math.random() > 0.5 ? '1' : '0',
+                opacity: Math.random()
+            });
+        }
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // --- Classes ---
+
+    class Player {
+        constructor() {
+            this.width = 40;
+            this.height = 50;
+            this.x = width / 2 - this.width / 2;
+            this.y = height - 100;
+            this.speed = 8;
+            this.color = '#00ff00';
+            this.health = 100;
+            this.lastShot = 0;
+        }
+
+        update() {
+            // Keyboard Movement
+            if (input.left && this.x > 0) this.x -= this.speed;
+            if (input.right && this.x < width - this.width) this.x += this.speed;
+
+            // Touch/Mouse Follow Movement
+            if (input.x !== null) {
+                // Smooth follow
+                let targetX = input.x - (this.width / 2);
+                let diff = targetX - this.x;
+                if (Math.abs(diff) > 2) {
+                    this.x += diff * 0.2; // Easing factor
+                }
+                
+                // Clamp to screen
+                if (this.x < 0) this.x = 0;
+                if (this.x > width - this.width) this.x = width - this.width;
+            }
+
+            // Auto shoot
+            if (frames - this.lastShot > 15) {
+                this.shoot();
+                this.lastShot = frames;
+            }
+        }
+
+        shoot() {
+            bullets.push(new Bullet(this.x + this.width / 2, this.y));
+        }
+
+        draw() {
+            ctx.fillStyle = this.color;
+            // Draw a retro ship shape (triangle)
+            ctx.beginPath();
+            ctx.moveTo(this.x + this.width/2, this.y);
+            ctx.lineTo(this.x + this.width, this.y + this.height);
+            ctx.lineTo(this.x + this.width/2, this.y + this.height - 15);
+            ctx.lineTo(this.x, this.y + this.height);
+            ctx.closePath();
+            ctx.fill();
+
+            // Engine flame
+            if (gameRunning) {
+                ctx.fillStyle = `rgba(0, 255, 0, ${Math.random()})`;
+                ctx.beginPath();
+                ctx.moveTo(this.x + this.width/2 - 5, this.y + this.height - 5);
+                ctx.lineTo(this.x + this.width/2 + 5, this.y + this.height - 5);
+                ctx.lineTo(this.x + this.width/2, this.y + this.height + 15 + Math.random() * 10);
+                ctx.fill();
+            }
+        }
+    }
+
+    class Bullet {
+        constructor(x, y) {
+            this.x = x;
+            this.y = y;
+            this.radius = 3;
+            this.speed = 15;
+            this.color = '#fff';
+        }
+
+        update() {
+            this.y -= this.speed;
+        }
+
+        draw() {
+            ctx.fillStyle = this.color;
+            ctx.fillRect(this.x - 2, this.y, 4, 15);
+        }
+    }
+
+    class Enemy {
+        constructor() {
+            this.width = 40;
+            this.height = 40;
+            this.x = Math.random() * (width - this.width);
+            this.y = -50;
+            this.speed = Math.random() * 3 + 2 + (score / 500); // Get faster as score increases
+            this.color = '#ff0000';
+            this.type = Math.random() > 0.8 ? 'hacker' : 'bug';
+        }
+
+        update() {
+            this.y += this.speed;
+            // Simple wobble
+            this.x += Math.sin(this.y * 0.05) * 2;
+        }
+
+        draw() {
+            ctx.fillStyle = this.color;
+            if (this.type === 'bug') {
+                // Bug shape
+                ctx.fillRect(this.x, this.y, this.width, this.height);
+                ctx.fillStyle = '#000';
+                ctx.fillRect(this.x + 5, this.y + 10, 10, 10);
+                ctx.fillRect(this.x + 25, this.y + 10, 10, 10);
+            } else {
+                // Diamond shape
+                ctx.beginPath();
+                ctx.moveTo(this.x + this.width/2, this.y);
+                ctx.lineTo(this.x + this.width, this.y + this.height/2);
+                ctx.lineTo(this.x + this.width/2, this.y + this.height);
+                ctx.lineTo(this.x, this.y + this.height/2);
+                ctx.closePath();
+                ctx.fill();
+            }
+        }
+    }
+
+    class Particle {
+        constructor(x, y, color) {
+            this.x = x;
+            this.y = y;
+            this.size = Math.random() * 5 + 2;
+            this.speedX = Math.random() * 6 - 3;
+            this.speedY = Math.random() * 6 - 3;
+            this.color = color;
+            this.life = 1.0;
+        }
+
+        update() {
+            this.x += this.speedX;
+            this.y += this.speedY;
+            this.life -= 0.05;
+        }
+
+        draw() {
+            ctx.fillStyle = this.color;
+            ctx.globalAlpha = this.life;
+            ctx.fillRect(this.x, this.y, this.size, this.size);
+            ctx.globalAlpha = 1.0;
+        }
+    }
+
+    // --- Input Handling ---
+
+    window.addEventListener('keydown', e => {
+        if (e.code === 'ArrowLeft') input.left = true;
+        if (e.code === 'ArrowRight') input.right = true;
+    });
+
+    window.addEventListener('keyup', e => {
+        if (e.code === 'ArrowLeft') input.left = false;
+        if (e.code === 'ArrowRight') input.right = false;
+    });
+
+    // Touch/Mouse for Mobile & Desktop
+    const updateInputPos = (clientX) => {
+        input.x = clientX;
+    };
+
+    canvas.addEventListener('mousemove', e => updateInputPos(e.clientX));
+    canvas.addEventListener('touchmove', e => {
+        e.preventDefault();
+        updateInputPos(e.touches[0].clientX);
+    }, { passive: false });
+    
+    canvas.addEventListener('touchstart', e => {
+        // e.preventDefault();
+        updateInputPos(e.touches[0].clientX);
+    }, { passive: false });
+
+    // --- Core Logic ---
+
+    function init() {
+        player = new Player();
+        bullets = [];
+        enemies = [];
+        particles = [];
+        score = 0;
+        frames = 0;
+        document.getElementById('scoreDisplay').innerText = '0';
+        document.getElementById('healthDisplay').innerText = '100%';
+    }
+
+    function spawnEnemy() {
+        if (frames % 60 === 0) { // Every second roughly
+            enemies.push(new Enemy());
+        }
+    }
+
+    function createExplosion(x, y, color) {
+        for (let i = 0; i < 10; i++) {
+            particles.push(new Particle(x, y, color));
+        }
+    }
+
+    function checkCollisions() {
+        // Bullets hit Enemies
+        bullets.forEach((bullet, bIndex) => {
+            enemies.forEach((enemy, eIndex) => {
+                const dist = Math.hypot(bullet.x - (enemy.x + enemy.width/2), bullet.y - (enemy.y + enemy.height/2));
+                
+                if (dist < enemy.width/2 + bullet.radius) {
+                    // Hit!
+                    createExplosion(enemy.x + enemy.width/2, enemy.y + enemy.height/2, '#ff0000');
+                    enemies.splice(eIndex, 1);
+                    bullets.splice(bIndex, 1);
+                    score += 100;
+                    document.getElementById('scoreDisplay').innerText = score;
+                }
+            });
+        });
+
+        // Enemies hit Player
+        enemies.forEach((enemy, index) => {
+            const dist = Math.hypot(player.x + player.width/2 - (enemy.x + enemy.width/2), player.y + player.height/2 - (enemy.y + enemy.height/2));
+            
+            if (dist < (player.width + enemy.width) / 2.5) {
+                createExplosion(player.x, player.y, '#00ff00');
+                enemies.splice(index, 1);
+                player.health -= 25;
+                
+                // Shake effect
+                canvas.style.transform = `translate(${Math.random()*10-5}px, ${Math.random()*10-5}px)`;
+                setTimeout(() => canvas.style.transform = 'none', 100);
+
+                if (player.health <= 0) {
+                    player.health = 0;
+                    gameOver();
+                }
+                document.getElementById('healthDisplay').innerText = player.health + '%';
+            }
+        });
+    }
+
+    function drawBackground() {
+        // Hacker Rain Effect
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.3)'; // Trail effect
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.fillStyle = '#003300';
+        ctx.font = '15px monospace';
+        stars.forEach(star => {
+            ctx.fillStyle = `rgba(0, 255, 0, ${star.opacity})`;
+            ctx.fillText(star.char, star.x, star.y);
+            star.y += star.speed;
+            if (star.y > height) {
+                star.y = 0;
+                star.x = Math.random() * width;
+            }
+        });
+    }
+
+    function loop() {
+        if (!gameRunning) return;
+
+        ctx.clearRect(0, 0, width, height);
+        drawBackground();
+
+        // Update & Draw Player
+        player.update();
+        player.draw();
+
+        // Handle Bullets
+        bullets.forEach((bullet, index) => {
+            bullet.update();
+            bullet.draw();
+            if (bullet.y < 0) bullets.splice(index, 1);
+        });
+
+        // Handle Enemies
+        spawnEnemy();
+        enemies.forEach((enemy, index) => {
+            enemy.update();
+            enemy.draw();
+            if (enemy.y > height) {
+                enemies.splice(index, 1);
+                score -= 10; // Penalty for missing
+                if (score < 0) score = 0;
+                document.getElementById('scoreDisplay').innerText = score;
+            }
+        });
+
+        // Handle Particles
+        particles.forEach((p, index) => {
+            p.update();
+            p.draw();
+            if (p.life <= 0) particles.splice(index, 1);
+        });
+
+        checkCollisions();
+        frames++;
+        requestAnimationFrame(loop);
+    }
+
+    // --- Game Flow ---
+
+    function startGame() {
+        document.getElementById('startScreen').classList.add('hidden');
+        document.getElementById('gameOverScreen').classList.add('hidden');
+        gameRunning = true;
+        init();
+        loop();
+    }
+
+    function gameOver() {
+        gameRunning = false;
+        document.getElementById('finalScore').innerText = score;
+        document.getElementById('gameOverScreen').classList.remove('hidden');
+    }
+
+    function resetGame() {
+        startGame();
+    }
+
+</script>
+</body>
+</html>
